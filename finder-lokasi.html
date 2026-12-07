@@ -28,31 +28,42 @@
 <script>
 const $ = id => document.getElementById(id);
 const opener = window.opener;
-function send(data) {
-  // Tab FINDER dibuka dari file lokal (origin "null"), jadi target "*"; FINDER memeriksa asal pesan.
-  try { opener && opener.postMessage(Object.assign({source: "finder-lokasi"}, data), "*"); return !!opener; }
-  catch (e) { return false; }
+// Lokasi hanya dikirim ke tab pembuka yang sudah membalas sapaan dan BUKAN website (http/https):
+// FINDER dibuka sebagai file (file:// / content://). Website lain yang membuka halaman ini tidak menerima lokasi.
+let finder = null, coord = null, timer = null;
+const isFinderOrigin = o => !/^https?:/i.test(o);
+window.addEventListener("message", e => {
+  if (!opener || e.source !== opener) return;
+  if (e.data?.source === "finder-hello" && isFinderOrigin(e.origin)) { finder = e.source; deliver(); }
+  else if (e.data?.source === "finder-ack" && finder) {
+    clearTimeout(timer);
+    $("msg").textContent = "Lokasi terkirim. Kembali ke FINDER…";
+    try { opener.focus(); } catch (err) {}
+    window.close();   // tab ini dibuka FINDER, jadi boleh ditutup; Chrome kembali ke tab FINDER
+  }
+});
+try { opener && opener.postMessage({source: "finder-lokasi", hello: true}, "*"); } catch (e) {}   // tanpa data lokasi
+
+function deliver() {
+  if (!finder || !coord) return;
+  try { finder.postMessage(Object.assign({source: "finder-lokasi"}, coord), "*"); } catch (e) {}
+}
+function showCoord() {
+  const {lat, lon, accuracy} = coord;
+  $("msg").innerHTML = `<span class="coord">${lat}, ${lon}</span><br>Akurasi ±${accuracy} m<br>` +
+    (opener ? "Kembali ke tab FINDER. Bila latlong belum terisi, salin lalu tempel di kolom latlong." : "Salin lalu tempel di kolom latlong FINDER.");
+  $("copy").hidden = false;
+  $("copy").onclick = () => navigator.clipboard.writeText(`${lat}, ${lon}`).then(() => $("copy").textContent = "Tersalin");
 }
 function locate() {
   $("retry").hidden = true; $("msg").className = ""; $("msg").textContent = "Mencari lokasi perangkat…";
   if (!navigator.geolocation) return fail("Browser ini tidak mendukung lokasi perangkat.");
   navigator.geolocation.getCurrentPosition(pos => {
-    const lat = +pos.coords.latitude.toFixed(6), lon = +pos.coords.longitude.toFixed(6), accuracy = Math.round(pos.coords.accuracy);
-    const showCoord = () => {
-      $("msg").innerHTML = `<span class="coord">${lat}, ${lon}</span><br>Akurasi ±${accuracy} m<br>` +
-        (opener ? "Kembali ke tab FINDER. Bila latlong belum terisi, salin lalu tempel di kolom latlong." : "Salin lalu tempel di kolom latlong FINDER.");
-      $("copy").hidden = false;
-      $("copy").onclick = () => navigator.clipboard.writeText(`${lat}, ${lon}`).then(() => $("copy").textContent = "Tersalin");
-    };
-    if (!send({lat, lon, accuracy})) return showCoord();
+    coord = {lat: +pos.coords.latitude.toFixed(6), lon: +pos.coords.longitude.toFixed(6), accuracy: Math.round(pos.coords.accuracy)};
+    if (!opener) return showCoord();
     $("msg").textContent = "Mengirim lokasi ke FINDER…";
-    const timer = setTimeout(showCoord, 2500);
-    window.addEventListener("message", e => {
-      if (e.source !== opener || e.data?.source !== "finder-ack") return;
-      clearTimeout(timer);
-      $("msg").textContent = "Lokasi terkirim. Silakan kembali ke tab FINDER.";
-      window.close();
-    });
+    timer = setTimeout(showCoord, 3000);   // tidak ada balasan FINDER: tampilkan untuk disalin
+    deliver();
   }, err => fail({1: "Izin lokasi ditolak. Izinkan akses lokasi untuk situs ini, lalu coba lagi.",
                   2: "Lokasi perangkat tidak tersedia. Pastikan GPS/lokasi HP aktif.",
                   3: "Waktu mencari lokasi habis. Coba lagi di tempat terbuka."}[err.code] || "Lokasi tidak bisa dibaca."),
@@ -60,7 +71,7 @@ function locate() {
 }
 function fail(text) {
   $("msg").className = "err"; $("msg").textContent = text; $("retry").hidden = false;
-  send({error: text});
+  if (finder) try { finder.postMessage({source: "finder-lokasi", error: text}, "*"); } catch (e) {}
 }
 $("retry").onclick = locate;
 locate();
