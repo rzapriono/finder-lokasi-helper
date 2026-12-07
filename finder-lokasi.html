@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lokasi saya</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin:0; min-height:100vh; display:grid; place-items:center; background:#F3F5F9; color:#1F2937;
+         font-family:system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .card { width:min(360px, calc(100% - 32px)); background:#fff; border-radius:16px; padding:28px 24px; text-align:center;
+          box-shadow:0 6px 24px rgba(22,89,157,.10); }
+  h1 { font-size:18px; margin:0 0 8px; }
+  p { font-size:14px; color:#626A75; margin:0 0 16px; line-height:1.5; }
+  .coord { font-size:17px; font-weight:600; color:#1F2937; }
+  button { width:100%; height:46px; font:inherit; font-size:15px; font-weight:600; color:#fff; background:#16599D;
+           border:0; border-radius:999px; cursor:pointer; margin-top:4px; }
+  .err { color:#C62828; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Lokasi saya</h1>
+  <p id="msg">Mencari lokasi perangkat…</p>
+  <button id="retry" hidden>Coba lagi</button>
+  <button id="copy" hidden>Salin latlong</button>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const opener = window.opener;
+function send(data) {
+  // Tab FINDER dibuka dari file lokal (origin "null"), jadi target "*"; FINDER memeriksa asal pesan.
+  try { opener && opener.postMessage(Object.assign({source: "finder-lokasi"}, data), "*"); return !!opener; }
+  catch (e) { return false; }
+}
+function locate() {
+  $("retry").hidden = true; $("msg").className = ""; $("msg").textContent = "Mencari lokasi perangkat…";
+  if (!navigator.geolocation) return fail("Browser ini tidak mendukung lokasi perangkat.");
+  navigator.geolocation.getCurrentPosition(pos => {
+    const lat = +pos.coords.latitude.toFixed(6), lon = +pos.coords.longitude.toFixed(6), accuracy = Math.round(pos.coords.accuracy);
+    const showCoord = () => {
+      $("msg").innerHTML = `<span class="coord">${lat}, ${lon}</span><br>Akurasi ±${accuracy} m<br>` +
+        (opener ? "Kembali ke tab FINDER. Bila latlong belum terisi, salin lalu tempel di kolom latlong." : "Salin lalu tempel di kolom latlong FINDER.");
+      $("copy").hidden = false;
+      $("copy").onclick = () => navigator.clipboard.writeText(`${lat}, ${lon}`).then(() => $("copy").textContent = "Tersalin");
+    };
+    if (!send({lat, lon, accuracy})) return showCoord();
+    $("msg").textContent = "Mengirim lokasi ke FINDER…";
+    const timer = setTimeout(showCoord, 2500);
+    window.addEventListener("message", e => {
+      if (e.source !== opener || e.data?.source !== "finder-ack") return;
+      clearTimeout(timer);
+      $("msg").textContent = "Lokasi terkirim. Silakan kembali ke tab FINDER.";
+      window.close();
+    });
+  }, err => fail({1: "Izin lokasi ditolak. Izinkan akses lokasi untuk situs ini, lalu coba lagi.",
+                  2: "Lokasi perangkat tidak tersedia. Pastikan GPS/lokasi HP aktif.",
+                  3: "Waktu mencari lokasi habis. Coba lagi di tempat terbuka."}[err.code] || "Lokasi tidak bisa dibaca."),
+     {enableHighAccuracy: true, timeout: 20000, maximumAge: 60000});
+}
+function fail(text) {
+  $("msg").className = "err"; $("msg").textContent = text; $("retry").hidden = false;
+  send({error: text});
+}
+$("retry").onclick = locate;
+locate();
+</script>
+</body>
+</html>
